@@ -40,6 +40,7 @@
     <div><strong>Current Price:</strong> {{ summary.current_price|currency if summary.current_price is not none else "-" }}</div>
     <div><strong>Current Value:</strong> {{ summary.current_value|currency }}</div>
     <div><strong>Unrealized PnL:</strong> {{ summary.unrealized_pnl|currency if summary.unrealized_pnl is not none else "-" }}</div>
+    <div><strong>Realized PnL:</strong> {{ summary.realized_pnl|currency }}</div>
     <div><strong>As Of:</strong> {{ summary.as_of|dt if summary.as_of else "-" }}</div>
   </div>
 </section>

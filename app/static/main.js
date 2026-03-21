@@ -249,9 +249,11 @@ function updateDashboardTable() {
   const assetRowsById = new Map();
 
   let grandValue = 0;
-  let grandPnl = 0;
+  let grandUnrealizedPnl = 0;
+  let grandRealizedPnl = 0;
   let derivedValue = 0;
-  let derivedPnl = 0;
+  let derivedUnrealizedPnl = 0;
+  let derivedRealizedPnl = 0;
 
   rows.forEach((row) => {
     if ((row.dataset.rowKind || "asset") !== "basket") {
@@ -272,8 +274,9 @@ function updateDashboardTable() {
       .filter((value) => Number.isFinite(value) && value > 0);
 
     let basketValue = 0;
-    let basketPnl = 0;
-    let hasBasketPnl = false;
+    let basketUnrealizedPnl = 0;
+    let hasBasketUnrealizedPnl = false;
+    let basketRealizedPnl = 0;
     let latestAsOfIso = "";
 
     memberIds.forEach((memberId) => {
@@ -282,13 +285,17 @@ function updateDashboardTable() {
 
       basketValue += Number(memberRow.dataset.currentValue || 0);
 
-      const memberPnlRaw = memberRow.dataset.currentPnl;
-      if (memberPnlRaw !== "" && memberPnlRaw !== undefined) {
-        const memberPnl = Number(memberPnlRaw);
-        if (!Number.isNaN(memberPnl)) {
-          basketPnl += memberPnl;
-          hasBasketPnl = true;
+      const memberUnrealizedRaw = memberRow.dataset.currentUnrealizedPnl ?? memberRow.dataset.currentPnl;
+      if (memberUnrealizedRaw !== "" && memberUnrealizedRaw !== undefined) {
+        const memberUnrealizedPnl = Number(memberUnrealizedRaw);
+        if (!Number.isNaN(memberUnrealizedPnl)) {
+          basketUnrealizedPnl += memberUnrealizedPnl;
+          hasBasketUnrealizedPnl = true;
         }
+      }
+      const memberRealizedPnl = Number(memberRow.dataset.currentRealizedPnl || 0);
+      if (!Number.isNaN(memberRealizedPnl)) {
+        basketRealizedPnl += memberRealizedPnl;
       }
 
       const memberAsOfIso = memberRow.dataset.asOfIso || "";
@@ -298,7 +305,9 @@ function updateDashboardTable() {
     });
 
     row.dataset.currentValue = String(basketValue);
-    row.dataset.currentPnl = hasBasketPnl ? String(basketPnl) : "";
+    row.dataset.currentUnrealizedPnl = hasBasketUnrealizedPnl ? String(basketUnrealizedPnl) : "";
+    row.dataset.currentPnl = row.dataset.currentUnrealizedPnl; // Backward-compatible alias.
+    row.dataset.currentRealizedPnl = String(basketRealizedPnl);
     row.dataset.asOfIso = latestAsOfIso;
 
     const asOfCell = row.querySelector(".as-of");
@@ -310,31 +319,37 @@ function updateDashboardTable() {
   rows.forEach((row) => {
     const groupName = row.dataset.group || "Ungrouped";
     const value = Number(row.dataset.currentValue || 0);
-    const pnlRaw = row.dataset.currentPnl;
-    const pnl = pnlRaw === "" || pnlRaw === undefined ? null : Number(pnlRaw);
+    const unrealizedRaw = row.dataset.currentUnrealizedPnl ?? row.dataset.currentPnl;
+    const unrealizedPnl = unrealizedRaw === "" || unrealizedRaw === undefined ? null : Number(unrealizedRaw);
+    const realizedRaw = row.dataset.currentRealizedPnl;
+    const realizedPnlParsed = Number(realizedRaw || 0);
+    const realizedPnl = Number.isNaN(realizedPnlParsed) ? 0 : realizedPnlParsed;
     const countsInTotals = row.dataset.countsInTotals === "1";
     const countsInAllocation = row.dataset.countsInAllocation === "1";
     const rowKind = row.dataset.rowKind || "asset";
 
     if (countsInTotals) {
       grandValue += value;
-      if (pnl !== null && !Number.isNaN(pnl)) {
-        grandPnl += pnl;
+      if (unrealizedPnl !== null && !Number.isNaN(unrealizedPnl)) {
+        grandUnrealizedPnl += unrealizedPnl;
       }
+      grandRealizedPnl += realizedPnl;
     } else {
       derivedValue += value;
-      if (pnl !== null && !Number.isNaN(pnl)) {
-        derivedPnl += pnl;
+      if (unrealizedPnl !== null && !Number.isNaN(unrealizedPnl)) {
+        derivedUnrealizedPnl += unrealizedPnl;
       }
+      derivedRealizedPnl += realizedPnl;
     }
 
     if (countsInTotals) {
       if (!groupTotals.has(groupName)) {
-        groupTotals.set(groupName, { value: 0, pnl: 0 });
+        groupTotals.set(groupName, { value: 0, unrealizedPnl: 0, realizedPnl: 0 });
       }
       const totals = groupTotals.get(groupName);
       totals.value += value;
-      totals.pnl += pnl !== null && !Number.isNaN(pnl) ? pnl : 0;
+      totals.unrealizedPnl += unrealizedPnl !== null && !Number.isNaN(unrealizedPnl) ? unrealizedPnl : 0;
+      totals.realizedPnl += realizedPnl;
     }
 
     if (countsInAllocation) {
@@ -354,17 +369,23 @@ function updateDashboardTable() {
     }
 
     const valueCell = row.querySelector(".current-value");
-    const pnlCell = row.querySelector(".pnl");
+    const unrealizedCell = row.querySelector(".unrealized-pnl");
+    const realizedCell = row.querySelector(".realized-pnl");
     if (valueCell) valueCell.textContent = formatUsd(value);
-    if (pnlCell) {
-      if (pnl === null || Number.isNaN(pnl)) {
-        pnlCell.textContent = "-";
-        pnlCell.classList.remove("positive", "negative");
+    if (unrealizedCell) {
+      if (unrealizedPnl === null || Number.isNaN(unrealizedPnl)) {
+        unrealizedCell.textContent = "-";
+        unrealizedCell.classList.remove("positive", "negative");
       } else {
-        pnlCell.textContent = formatUsd(pnl);
-        pnlCell.classList.toggle("positive", pnl >= 0);
-        pnlCell.classList.toggle("negative", pnl < 0);
+        unrealizedCell.textContent = formatUsd(unrealizedPnl);
+        unrealizedCell.classList.toggle("positive", unrealizedPnl >= 0);
+        unrealizedCell.classList.toggle("negative", unrealizedPnl < 0);
       }
+    }
+    if (realizedCell) {
+      realizedCell.textContent = formatUsd(realizedPnl);
+      realizedCell.classList.toggle("positive", realizedPnl >= 0);
+      realizedCell.classList.toggle("negative", realizedPnl < 0);
     }
   });
 
@@ -388,33 +409,51 @@ function updateDashboardTable() {
     if (!subtotalRow) return;
 
     const valueCell = subtotalRow.querySelector(".group-value");
-    const pnlCell = subtotalRow.querySelector(".group-pnl");
+    const unrealizedCell = subtotalRow.querySelector(".group-unrealized-pnl");
+    const realizedCell = subtotalRow.querySelector(".group-realized-pnl");
 
     if (valueCell) valueCell.textContent = formatUsd(totals.value);
-    if (pnlCell) {
-      pnlCell.textContent = formatUsd(totals.pnl);
-      pnlCell.classList.toggle("positive", totals.pnl >= 0);
-      pnlCell.classList.toggle("negative", totals.pnl < 0);
+    if (unrealizedCell) {
+      unrealizedCell.textContent = formatUsd(totals.unrealizedPnl);
+      unrealizedCell.classList.toggle("positive", totals.unrealizedPnl >= 0);
+      unrealizedCell.classList.toggle("negative", totals.unrealizedPnl < 0);
+    }
+    if (realizedCell) {
+      realizedCell.textContent = formatUsd(totals.realizedPnl);
+      realizedCell.classList.toggle("positive", totals.realizedPnl >= 0);
+      realizedCell.classList.toggle("negative", totals.realizedPnl < 0);
     }
   });
 
   const grandValueCell = document.getElementById("grandTotalValue");
-  const grandPnlCell = document.getElementById("grandTotalPnl");
+  const grandUnrealizedPnlCell = document.getElementById("grandTotalUnrealizedPnl");
+  const grandRealizedPnlCell = document.getElementById("grandTotalRealizedPnl");
 
   if (grandValueCell) grandValueCell.textContent = formatUsd(grandValue);
-  if (grandPnlCell) {
-    grandPnlCell.textContent = formatUsd(grandPnl);
-    grandPnlCell.classList.toggle("positive", grandPnl >= 0);
-    grandPnlCell.classList.toggle("negative", grandPnl < 0);
+  if (grandUnrealizedPnlCell) {
+    grandUnrealizedPnlCell.textContent = formatUsd(grandUnrealizedPnl);
+    grandUnrealizedPnlCell.classList.toggle("positive", grandUnrealizedPnl >= 0);
+    grandUnrealizedPnlCell.classList.toggle("negative", grandUnrealizedPnl < 0);
+  }
+  if (grandRealizedPnlCell) {
+    grandRealizedPnlCell.textContent = formatUsd(grandRealizedPnl);
+    grandRealizedPnlCell.classList.toggle("positive", grandRealizedPnl >= 0);
+    grandRealizedPnlCell.classList.toggle("negative", grandRealizedPnl < 0);
   }
 
   const derivedValueCell = document.getElementById("derivedTotalValue");
-  const derivedPnlCell = document.getElementById("derivedTotalPnl");
+  const derivedUnrealizedPnlCell = document.getElementById("derivedTotalUnrealizedPnl");
+  const derivedRealizedPnlCell = document.getElementById("derivedTotalRealizedPnl");
   if (derivedValueCell) derivedValueCell.textContent = formatUsd(derivedValue);
-  if (derivedPnlCell) {
-    derivedPnlCell.textContent = formatUsd(derivedPnl);
-    derivedPnlCell.classList.toggle("positive", derivedPnl >= 0);
-    derivedPnlCell.classList.toggle("negative", derivedPnl < 0);
+  if (derivedUnrealizedPnlCell) {
+    derivedUnrealizedPnlCell.textContent = formatUsd(derivedUnrealizedPnl);
+    derivedUnrealizedPnlCell.classList.toggle("positive", derivedUnrealizedPnl >= 0);
+    derivedUnrealizedPnlCell.classList.toggle("negative", derivedUnrealizedPnl < 0);
+  }
+  if (derivedRealizedPnlCell) {
+    derivedRealizedPnlCell.textContent = formatUsd(derivedRealizedPnl);
+    derivedRealizedPnlCell.classList.toggle("positive", derivedRealizedPnl >= 0);
+    derivedRealizedPnlCell.classList.toggle("negative", derivedRealizedPnl < 0);
   }
 
   const groupChartEntries = Array.from(groupChartTotals.entries()).filter(([, value]) => value > 0);
@@ -484,7 +523,8 @@ async function pollQuotes() {
 
         if (quote.price === null || quote.price === undefined) {
           row.dataset.currentValue = "0";
-          row.dataset.currentPnl = quantity > 0 ? String(-avgCost * quantity) : "";
+          row.dataset.currentUnrealizedPnl = quantity > 0 ? String(-avgCost * quantity) : "";
+          row.dataset.currentPnl = row.dataset.currentUnrealizedPnl; // Backward-compatible alias.
           row.dataset.asOfIso = quote.as_of || "";
           if (priceCell) priceCell.textContent = "-";
           if (asOfCell) asOfCell.textContent = quote.as_of ? formatAsOf(quote.as_of) : "-";
@@ -493,10 +533,11 @@ async function pollQuotes() {
 
         const price = Number(quote.price);
         const value = quantity * price;
-        const pnl = (price - avgCost) * quantity;
+        const unrealizedPnl = (price - avgCost) * quantity;
 
         row.dataset.currentValue = String(value);
-        row.dataset.currentPnl = String(pnl);
+        row.dataset.currentUnrealizedPnl = String(unrealizedPnl);
+        row.dataset.currentPnl = row.dataset.currentUnrealizedPnl; // Backward-compatible alias.
         row.dataset.asOfIso = quote.as_of || "";
 
         if (priceCell) {

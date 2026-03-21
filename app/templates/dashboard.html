@@ -156,6 +156,7 @@
         <th>As Of</th>
         <th>Current Value</th>
         <th>Unrealized PnL</th>
+        <th>Realized PnL</th>
         <th>Allocation %</th>
       </tr>
     </thead>
@@ -173,6 +174,8 @@
             data-avg-cost="{{ row.avg_cost if row.avg_cost is not none else '' }}"
             data-current-value="{{ row.current_value }}"
             data-current-pnl="{{ row.unrealized_pnl if row.unrealized_pnl is not none else '' }}"
+            data-current-unrealized-pnl="{{ row.unrealized_pnl if row.unrealized_pnl is not none else '' }}"
+            data-current-realized-pnl="{{ row.realized_pnl }}"
             data-as-of-iso="{{ row.as_of.isoformat() if row.as_of else '' }}"
             data-in-basket-member="{{ 1 if row.in_basket_member else 0 }}"
             data-chart-label="{{ row.name if row.row_kind == 'basket' else row.symbol }}"
@@ -197,23 +200,25 @@
             <td class="current-price {{ 'stale' if row.quote_stale else '' }}">{{ row.current_price|currency if row.current_price is not none else "-" }}</td>
             <td class="as-of">{{ row.as_of|dt if row.as_of else "-" }}</td>
             <td class="current-value">{{ row.current_value|currency }}</td>
-            <td class="pnl {{ 'positive' if (row.unrealized_pnl or 0) >= 0 else 'negative' }}">
+            <td class="pnl unrealized-pnl {{ 'positive' if (row.unrealized_pnl or 0) >= 0 else 'negative' }}">
               {{ row.unrealized_pnl|currency if row.unrealized_pnl is not none else "-" }}
             </td>
+            <td class="pnl realized-pnl {{ 'positive' if row.realized_pnl >= 0 else 'negative' }}">{{ row.realized_pnl|currency }}</td>
             <td class="allocation">{{ row.allocation_pct|pct }}</td>
           </tr>
         {% endfor %}
         <tr class="group-subtotal" data-group-subtotal="{{ group_name }}">
           <td colspan="6"><strong>{{ group_name }} subtotal</strong></td>
           <td class="group-value">{{ canonical_group_totals[group_name]["value"]|currency }}</td>
-          <td class="group-pnl {{ 'positive' if canonical_group_totals[group_name]['pnl'] >= 0 else 'negative' }}">{{ canonical_group_totals[group_name]["pnl"]|currency }}</td>
+          <td class="group-unrealized-pnl {{ 'positive' if canonical_group_totals[group_name]['unrealized_pnl'] >= 0 else 'negative' }}">{{ canonical_group_totals[group_name]["unrealized_pnl"]|currency }}</td>
+          <td class="group-realized-pnl {{ 'positive' if canonical_group_totals[group_name]['realized_pnl'] >= 0 else 'negative' }}">{{ canonical_group_totals[group_name]["realized_pnl"]|currency }}</td>
           <td></td>
         </tr>
       {% endfor %}
 
       {% if derived_positions %}
         <tr class="section-separator">
-          <td colspan="9"><strong>Derived Baskets (excluded from canonical totals)</strong></td>
+          <td colspan="10"><strong>Derived Baskets (excluded from canonical totals)</strong></td>
         </tr>
         {% for row in derived_positions %}
           <tr
@@ -227,6 +232,8 @@
             data-avg-cost="{{ row.avg_cost if row.avg_cost is not none else '' }}"
             data-current-value="{{ row.current_value }}"
             data-current-pnl="{{ row.unrealized_pnl if row.unrealized_pnl is not none else '' }}"
+            data-current-unrealized-pnl="{{ row.unrealized_pnl if row.unrealized_pnl is not none else '' }}"
+            data-current-realized-pnl="{{ row.realized_pnl }}"
             data-as-of-iso="{{ row.as_of.isoformat() if row.as_of else '' }}"
             data-in-basket-member="{{ 1 if row.in_basket_member else 0 }}"
             data-chart-label="{{ row.name if row.row_kind == 'basket' else row.symbol }}"
@@ -248,16 +255,18 @@
             <td class="current-price {{ 'stale' if row.quote_stale else '' }}">{{ row.current_price|currency if row.current_price is not none else "-" }}</td>
             <td class="as-of">{{ row.as_of|dt if row.as_of else "-" }}</td>
             <td class="current-value">{{ row.current_value|currency }}</td>
-            <td class="pnl {{ 'positive' if (row.unrealized_pnl or 0) >= 0 else 'negative' }}">
+            <td class="pnl unrealized-pnl {{ 'positive' if (row.unrealized_pnl or 0) >= 0 else 'negative' }}">
               {{ row.unrealized_pnl|currency if row.unrealized_pnl is not none else "-" }}
             </td>
+            <td class="pnl realized-pnl {{ 'positive' if row.realized_pnl >= 0 else 'negative' }}">{{ row.realized_pnl|currency }}</td>
             <td class="allocation">-</td>
           </tr>
         {% endfor %}
         <tr class="group-subtotal derived-subtotal" data-derived-subtotal="baskets">
           <td colspan="6"><strong>Derived baskets subtotal</strong></td>
           <td id="derivedTotalValue">{{ derived_total_value|currency }}</td>
-          <td id="derivedTotalPnl" class="{{ 'positive' if derived_total_unrealized_pnl >= 0 else 'negative' }}">{{ derived_total_unrealized_pnl|currency }}</td>
+          <td id="derivedTotalUnrealizedPnl" class="{{ 'positive' if derived_total_unrealized_pnl >= 0 else 'negative' }}">{{ derived_total_unrealized_pnl|currency }}</td>
+          <td id="derivedTotalRealizedPnl" class="{{ 'positive' if derived_total_realized_pnl >= 0 else 'negative' }}">{{ derived_total_realized_pnl|currency }}</td>
           <td></td>
         </tr>
       {% endif %}
@@ -266,7 +275,8 @@
       <tr class="grand-total">
         <td colspan="6"><strong>Grand Total (Canonical)</strong></td>
         <td id="grandTotalValue">{{ canonical_total_value|currency }}</td>
-        <td id="grandTotalPnl" class="{{ 'positive' if canonical_total_unrealized_pnl >= 0 else 'negative' }}">{{ canonical_total_unrealized_pnl|currency }}</td>
+        <td id="grandTotalUnrealizedPnl" class="{{ 'positive' if canonical_total_unrealized_pnl >= 0 else 'negative' }}">{{ canonical_total_unrealized_pnl|currency }}</td>
+        <td id="grandTotalRealizedPnl" class="{{ 'positive' if canonical_total_realized_pnl >= 0 else 'negative' }}">{{ canonical_total_realized_pnl|currency }}</td>
         <td></td>
       </tr>
     </tfoot>

@@ -60,6 +60,12 @@ def test_dashboard_get_survives_quote_cache_commit_lock(authed_client, monkeypat
     assert response.status_code == 200
 
 
+def test_dashboard_default_chart_start_is_2026_01_01(authed_client):
+    response = authed_client.get("/")
+    assert response.status_code == 200
+    assert 'name="chart_start" value="2026-01-01"' in response.text
+
+
 def test_asset_detail_get_survives_quote_cache_commit_lock(
     authed_client,
     db_session_factory,
@@ -100,6 +106,29 @@ def test_basket_detail_get_survives_quote_cache_commit_lock(
     monkeypatch.setattr(Session, "commit", _raise_locked_commit)
     response = authed_client.get(f"/baskets/{basket_id}")
     assert response.status_code == 200
+
+
+def test_basket_detail_default_chart_start_is_2026_01_01(
+    authed_client,
+    db_session_factory,
+):
+    with db_session_factory() as db:
+        portfolio = ensure_default_portfolio(db)
+        group = _seed_group(db, portfolio.id, "basket-default-start")
+        asset = _make_market_asset(portfolio.id, group.id, "BDEF", "Basket Default")
+        db.add(asset)
+        db.flush()
+
+        basket = Basket(portfolio_id=portfolio.id, name="basket default start")
+        db.add(basket)
+        db.flush()
+        db.add(BasketAsset(basket_id=basket.id, asset_id=asset.id, weight=None))
+        db.commit()
+        basket_id = basket.id
+
+    response = authed_client.get(f"/baskets/{basket_id}")
+    assert response.status_code == 200
+    assert 'name="start" value="2026-01-01"' in response.text
 
 
 def test_basket_crud(authed_client, csrf_token_for, db_session_factory):
@@ -476,9 +505,11 @@ def test_asset_create_with_initial_holdings_and_manual_values(
 
         assert rows["MANVAL"].current_value == pytest.approx(5000.0)
         assert rows["MANVAL"].unrealized_pnl is None
+        assert rows["MANVAL"].realized_pnl == pytest.approx(0.0)
 
         assert rows["MANINV"].current_value == pytest.approx(7000.0)
         assert rows["MANINV"].unrealized_pnl == pytest.approx(500.0)
+        assert rows["MANINV"].realized_pnl == pytest.approx(0.0)
 
 
 def test_add_transaction_accepts_mixed_naive_and_aware_timestamps(
@@ -627,6 +658,7 @@ def test_manual_asset_transactions_support_sell_and_invested_override(
         assert rows["USD"].avg_cost == pytest.approx(80000.0)
         assert rows["USD"].current_value == pytest.approx(80000.0)
         assert rows["USD"].unrealized_pnl == pytest.approx(0.0)
+        assert rows["USD"].realized_pnl == pytest.approx(399_980_000.0)
 
 
 def test_asset_edit_delete_rules(
@@ -837,6 +869,7 @@ def test_btc_position_with_negative_cost_basis_pnl_is_computed_correctly(
     assert row.current_value == pytest.approx(quantity * current_price, abs=0.01)
     assert row.unrealized_pnl is not None
     assert row.unrealized_pnl == pytest.approx(target_unrealized_pnl, abs=0.01)
+    assert row.realized_pnl == pytest.approx(0.0)
 
 
 def test_allocation_by_group_with_market_and_manual(db_session_factory, app, mock_provider):
@@ -1088,6 +1121,7 @@ def test_dashboard_snapshot_includes_basket_as_first_class_row(
     assert basket_row.detail_path == f"/baskets/{basket_id}"
     assert basket_row.current_value == pytest.approx(5000.0)
     assert basket_row.unrealized_pnl == pytest.approx(600.0)
+    assert basket_row.realized_pnl == pytest.approx(0.0)
     assert basket_row.counts_in_totals is False
     assert basket_row.counts_in_allocation is False
     assert basket_row.valuation_scope == "derived"
@@ -1096,11 +1130,15 @@ def test_dashboard_snapshot_includes_basket_as_first_class_row(
     assert group_values["stonks"] == pytest.approx(5300.0)
     assert snapshot.canonical_total_value == pytest.approx(5300.0)
     assert snapshot.canonical_total_unrealized_pnl == pytest.approx(620.0)
+    assert snapshot.canonical_total_realized_pnl == pytest.approx(0.0)
     assert snapshot.derived_total_value == pytest.approx(5000.0)
     assert snapshot.derived_total_unrealized_pnl == pytest.approx(600.0)
+    assert snapshot.derived_total_realized_pnl == pytest.approx(0.0)
     assert snapshot.total_value == pytest.approx(5300.0)
     assert snapshot.total_unrealized_pnl == pytest.approx(620.0)
+    assert snapshot.total_realized_pnl == pytest.approx(0.0)
     assert snapshot.group_totals["stonks"]["value"] == pytest.approx(5300.0)
+    assert snapshot.group_totals["stonks"]["realized_pnl"] == pytest.approx(0.0)
 
     assert asset_values["cybersecurity"] == pytest.approx(5000.0)
     assert asset_values["MSFT"] == pytest.approx(300.0)
@@ -1323,6 +1361,7 @@ def test_overlapping_baskets_do_not_change_canonical_totals(
 
     assert snapshot.canonical_total_value == pytest.approx(400.0)
     assert snapshot.canonical_total_unrealized_pnl == pytest.approx(60.0)
+    assert snapshot.canonical_total_realized_pnl == pytest.approx(0.0)
     assert len(derived_rows) == 2
     derived_values = {row.name: row.current_value for row in derived_rows}
     assert derived_values["basket one"] == pytest.approx(200.0)
@@ -1447,6 +1486,72 @@ def test_overlay_pnl_series_excludes_basket_members_and_combines_basket(
     assert result.series_by_label["PNC"] == pytest.approx([10.0, -10.0])
 
 
+def test_overlay_pnl_series_manual_asset_tracks_sell_and_invested_override(
+    db_session_factory,
+    app,
+):
+    d1 = date(2025, 1, 1)
+    d2 = date(2025, 1, 2)
+
+    with db_session_factory() as db:
+        portfolio = ensure_default_portfolio(db)
+        group = _seed_group(db, portfolio.id, "manual-overlay")
+        asset = _make_manual_asset(portfolio.id, group.id, "USD", "US Dollar")
+        db.add(asset)
+        db.flush()
+
+        db.add_all(
+            [
+                Transaction(
+                    portfolio_id=portfolio.id,
+                    asset_id=asset.id,
+                    type=TransactionType.BUY,
+                    timestamp=datetime(2025, 1, 1, 9, 0, tzinfo=timezone.utc),
+                    quantity=100.0,
+                    price=1.0,
+                    fees=0.0,
+                ),
+                Transaction(
+                    portfolio_id=portfolio.id,
+                    asset_id=asset.id,
+                    type=TransactionType.MANUAL_VALUE_UPDATE,
+                    timestamp=datetime(2025, 1, 1, 10, 0, tzinfo=timezone.utc),
+                    manual_value=100.0,
+                ),
+                Transaction(
+                    portfolio_id=portfolio.id,
+                    asset_id=asset.id,
+                    type=TransactionType.SELL,
+                    timestamp=datetime(2025, 1, 2, 9, 0, tzinfo=timezone.utc),
+                    quantity=20.0,
+                    price=20.0,
+                    fees=0.0,
+                ),
+                Transaction(
+                    portfolio_id=portfolio.id,
+                    asset_id=asset.id,
+                    type=TransactionType.MANUAL_VALUE_UPDATE,
+                    timestamp=datetime(2025, 1, 2, 10, 0, tzinfo=timezone.utc),
+                    manual_value=80.0,
+                    invested_override=80.0,
+                ),
+            ]
+        )
+        db.commit()
+
+        result = compute_overlay_pnl_series(
+            db=db,
+            pricing_service=app.state.pricing_service,
+            portfolio_id=portfolio.id,
+            start=d1,
+            end=d2,
+        )
+
+    assert result.error_message is None
+    assert result.dates == [d1, d2]
+    assert result.series_by_label["USD"] == pytest.approx([0.0, 0.0])
+
+
 def test_dashboard_pnl_chart_selectors_include_baskets_and_exclude_members(
     authed_client,
     db_session_factory,
@@ -1516,6 +1621,10 @@ def test_dashboard_pnl_chart_selectors_include_baskets_and_exclude_members(
     response = authed_client.get("/")
     assert response.status_code == 200
     assert 'id="pnlChart"' in response.text
+    assert "Portfolio Unrealized PnL (USD)" in response.text
+    assert "Realized PnL" in response.text
+    assert 'id="grandTotalRealizedPnl"' in response.text
+    assert 'id="derivedTotalRealizedPnl"' in response.text
     assert 'value="Selector Basket"' in response.text
     assert 'value="SEL3"' in response.text
     assert 'value="SEL1"' not in response.text

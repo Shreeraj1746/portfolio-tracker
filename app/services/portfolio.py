@@ -21,11 +21,14 @@ from app.models import (
 )
 from app.services.pricing import PricingService
 
+DEFAULT_CHART_START_DATE = date(2026, 1, 1)
+
 
 @dataclass
 class MarketPosition:
     quantity: float
     avg_cost: float
+    realized_pnl: float
 
 
 @dataclass
@@ -33,6 +36,7 @@ class ManualPosition:
     current_value: float
     invested_total: float
     unrealized_pnl: float | None
+    realized_pnl: float
     as_of: datetime | None
 
 
@@ -48,6 +52,7 @@ class PositionRow:
     current_price: float | None
     current_value: float
     unrealized_pnl: float | None
+    realized_pnl: float
     allocation_pct: float
     as_of: datetime | None
     quote_stale: bool
@@ -69,13 +74,16 @@ class DashboardSnapshot:
     canonical_group_totals: dict[str, dict[str, float]]
     canonical_total_value: float
     canonical_total_unrealized_pnl: float
+    canonical_total_realized_pnl: float
     derived_total_value: float
     derived_total_unrealized_pnl: float
+    derived_total_realized_pnl: float
     basket_member_asset_ids: set[int]
     # Backward-compatible aliases used by older route/template code paths.
     group_totals: dict[str, dict[str, float]]
     total_value: float
     total_unrealized_pnl: float
+    total_realized_pnl: float
 
 
 @dataclass
@@ -192,6 +200,7 @@ def compute_market_position(
     """Compute weighted-average quantity and cost basis from BUY/SELL transactions."""
     qty = 0.0
     avg_cost = 0.0
+    realized_pnl = 0.0
 
     for tx in sort_transactions(transactions):
         tx_type = _tx_type(tx)
@@ -217,8 +226,11 @@ def compute_market_position(
                 raise InvalidTransaction("SELL quantity must be positive")
             if price <= 0:
                 raise InvalidTransaction("SELL price must be positive")
+            if fees < 0:
+                raise InvalidTransaction("Fees cannot be negative")
             if quantity - qty > 1e-9:
                 raise InvalidTransaction("Cannot sell more than currently held quantity")
+            realized_pnl += (quantity * price) - (quantity * avg_cost) - fees
             qty -= quantity
             if qty <= 1e-9:
                 qty = 0.0
@@ -226,7 +238,7 @@ def compute_market_position(
         else:
             raise InvalidTransaction(f"Unsupported transaction type: {tx_type}")
 
-    return MarketPosition(quantity=qty, avg_cost=avg_cost)
+    return MarketPosition(quantity=qty, avg_cost=avg_cost, realized_pnl=realized_pnl)
 
 
 def compute_manual_position(
@@ -236,6 +248,7 @@ def compute_manual_position(
     held_quantity = 0.0
     avg_cost = 0.0
     invested_total = 0.0
+    realized_pnl = 0.0
     latest_value: float | None = None
     latest_value_at: datetime | None = None
 
@@ -271,7 +284,9 @@ def compute_manual_position(
                     "Cannot sell more than currently held manual quantity"
                 )
 
-            invested_total -= avg_cost * quantity_to_sell
+            sold_basis = avg_cost * quantity_to_sell
+            realized_pnl += (quantity_to_sell * price) - sold_basis - fees
+            invested_total -= sold_basis
             held_quantity -= quantity_to_sell
             if held_quantity <= 1e-9:
                 held_quantity = 0.0
@@ -305,6 +320,7 @@ def compute_manual_position(
         current_value=current_value,
         invested_total=invested_total,
         unrealized_pnl=unrealized,
+        realized_pnl=realized_pnl,
         as_of=latest_value_at,
     )
 
@@ -412,6 +428,7 @@ def compute_asset_position(
             current_price=current_price,
             current_value=current_value,
             unrealized_pnl=unrealized,
+            realized_pnl=market.realized_pnl,
             allocation_pct=0.0,
             as_of=quote.fetched_at if quote else None,
             quote_stale=quote.stale if quote else False,
@@ -435,6 +452,7 @@ def compute_asset_position(
         current_price=None,
         current_value=manual.current_value,
         unrealized_pnl=manual.unrealized_pnl,
+        realized_pnl=manual.realized_pnl,
         allocation_pct=0.0,
         as_of=manual.as_of,
         quote_stale=False,
@@ -464,8 +482,9 @@ def _compute_basket_position(
     current_value = 0.0
     as_of: datetime | None = None
     quote_stale = False
-    derived_pnl = 0.0
-    has_member_pnl = False
+    derived_unrealized_pnl = 0.0
+    derived_realized_pnl = 0.0
+    has_member_unrealized_pnl = False
     member_ids: list[int] = []
 
     if market_links:
@@ -474,8 +493,9 @@ def _compute_basket_position(
             current_value += member.current_value
             member_ids.append(link.asset_id)
             if member.unrealized_pnl is not None:
-                derived_pnl += member.unrealized_pnl
-                has_member_pnl = True
+                derived_unrealized_pnl += member.unrealized_pnl
+                has_member_unrealized_pnl = True
+            derived_realized_pnl += member.realized_pnl
             if member.as_of and (as_of is None or member.as_of > as_of):
                 as_of = member.as_of
             quote_stale = quote_stale or member.quote_stale
@@ -490,7 +510,10 @@ def _compute_basket_position(
         avg_cost=None,
         current_price=None,
         current_value=current_value,
-        unrealized_pnl=derived_pnl if has_member_pnl else None,
+        unrealized_pnl=(
+            derived_unrealized_pnl if has_member_unrealized_pnl else None
+        ),
+        realized_pnl=derived_realized_pnl,
         allocation_pct=0.0,
         as_of=as_of,
         quote_stale=quote_stale,
@@ -588,24 +611,36 @@ def build_dashboard_snapshot(
     derived_positions = [row for row in positions if not row.counts_in_totals]
 
     canonical_group_totals: dict[str, dict[str, float]] = defaultdict(
-        lambda: {"value": 0.0, "pnl": 0.0}
+        lambda: {
+            "value": 0.0,
+            "pnl": 0.0,  # Backward-compatible alias for unrealized_pnl.
+            "unrealized_pnl": 0.0,
+            "realized_pnl": 0.0,
+        }
     )
     canonical_total_value = 0.0
     canonical_total_unrealized = 0.0
+    canonical_total_realized = 0.0
 
     for row in canonical_positions:
         canonical_group_totals[row.group_name]["value"] += row.current_value
-        pnl = row.unrealized_pnl if row.unrealized_pnl is not None else 0.0
-        canonical_group_totals[row.group_name]["pnl"] += pnl
+        unrealized_pnl = row.unrealized_pnl if row.unrealized_pnl is not None else 0.0
+        realized_pnl = row.realized_pnl
+        canonical_group_totals[row.group_name]["pnl"] += unrealized_pnl
+        canonical_group_totals[row.group_name]["unrealized_pnl"] += unrealized_pnl
+        canonical_group_totals[row.group_name]["realized_pnl"] += realized_pnl
         canonical_total_value += row.current_value
-        canonical_total_unrealized += pnl
+        canonical_total_unrealized += unrealized_pnl
+        canonical_total_realized += realized_pnl
 
     derived_total_value = 0.0
     derived_total_unrealized = 0.0
+    derived_total_realized = 0.0
     for row in derived_positions:
         derived_total_value += row.current_value
         if row.unrealized_pnl is not None:
             derived_total_unrealized += row.unrealized_pnl
+        derived_total_realized += row.realized_pnl
 
     allocation_map = compute_allocation_percentages(
         {
@@ -627,12 +662,15 @@ def build_dashboard_snapshot(
         canonical_group_totals=dict(canonical_group_totals),
         canonical_total_value=canonical_total_value,
         canonical_total_unrealized_pnl=canonical_total_unrealized,
+        canonical_total_realized_pnl=canonical_total_realized,
         derived_total_value=derived_total_value,
         derived_total_unrealized_pnl=derived_total_unrealized,
+        derived_total_realized_pnl=derived_total_realized,
         basket_member_asset_ids=basket_member_asset_ids,
         group_totals=dict(canonical_group_totals),
         total_value=canonical_total_value,
         total_unrealized_pnl=canonical_total_unrealized,
+        total_realized_pnl=canonical_total_realized,
     )
 
 
@@ -661,7 +699,7 @@ def build_asset_history(
         return []
 
     end = date.today()
-    start = end - timedelta(days=days)
+    start = min(DEFAULT_CHART_START_DATE, end)
     points = pricing_service.get_historical_daily(asset.symbol, start, end)
     return [BasketSeriesPoint(date=point.date, value=point.close) for point in points]
 
@@ -854,7 +892,7 @@ def build_basket_normalized_series(
 ) -> list[BasketSeriesPoint]:
     """Backward-compatible wrapper returning only basket points for the default range."""
     end = date.today()
-    start = end - timedelta(days=days)
+    start = min(DEFAULT_CHART_START_DATE, end)
     return compute_basket_series(pricing_service, basket_links, start, end).points
 
 
@@ -959,6 +997,8 @@ def _manual_invested_by_day(
     ordered = sort_transactions(transactions)
     out: dict[date, float] = {}
     invested = 0.0
+    held_quantity = 0.0
+    avg_cost = 0.0
     tx_index = 0
     total = len(ordered)
 
@@ -966,11 +1006,32 @@ def _manual_invested_by_day(
         day_end = datetime.combine(day, datetime.max.time(), tzinfo=timezone.utc)
         while tx_index < total and _tx_timestamp(ordered[tx_index]) <= day_end:
             tx = ordered[tx_index]
-            if _tx_type(tx) == TransactionType.BUY.value:
-                quantity = max(_tx_quantity(tx), 0.0)
+            tx_type = _tx_type(tx)
+            if tx_type == TransactionType.BUY.value:
+                quantity = _tx_quantity(tx)
                 price = _tx_price(tx)
-                fees = max(_tx_fees(tx), 0.0)
-                invested += (quantity * price) + fees
+                fees = _tx_fees(tx)
+                if quantity > 0 and fees >= 0:
+                    invested += (quantity * price) + fees
+                    held_quantity += quantity
+                    avg_cost = invested / held_quantity if held_quantity > 0 else 0.0
+            elif tx_type == TransactionType.SELL.value:
+                quantity = _tx_quantity(tx)
+                if quantity > 0 and quantity - held_quantity <= 1e-9:
+                    invested -= avg_cost * quantity
+                    held_quantity -= quantity
+                    if held_quantity <= 1e-9:
+                        held_quantity = 0.0
+                        avg_cost = 0.0
+                        invested = 0.0
+                    else:
+                        avg_cost = invested / held_quantity
+            elif tx_type == TransactionType.MANUAL_VALUE_UPDATE.value:
+                invested_override = _tx_invested_override(tx)
+                if invested_override is not None and invested_override >= 0:
+                    invested = invested_override
+                    held_quantity = invested_override
+                    avg_cost = 1.0 if held_quantity > 0 else 0.0
             tx_index += 1
         out[day] = invested
     return out

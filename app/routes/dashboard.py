@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import Asset, AssetType, Group, Transaction, TransactionType
 from app.services.portfolio import (
+    DEFAULT_CHART_START_DATE,
     allocation_by_asset,
     allocation_by_group,
     build_dashboard_snapshot,
@@ -71,7 +72,7 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
 
     today = date.today()
     default_end = today
-    default_start = default_end - timedelta(days=179)
+    default_start = min(DEFAULT_CHART_START_DATE, default_end)
     chart_start = default_start
     chart_end = default_end
     range_error: str | None = None
@@ -144,8 +145,10 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
             "canonical_group_totals": snapshot.canonical_group_totals,
             "canonical_total_value": snapshot.canonical_total_value,
             "canonical_total_unrealized_pnl": snapshot.canonical_total_unrealized_pnl,
+            "canonical_total_realized_pnl": snapshot.canonical_total_realized_pnl,
             "derived_total_value": snapshot.derived_total_value,
             "derived_total_unrealized_pnl": snapshot.derived_total_unrealized_pnl,
+            "derived_total_realized_pnl": snapshot.derived_total_realized_pnl,
             "group_allocation_labels": group_allocation.labels,
             "group_allocation_values": group_allocation.values,
             "group_allocation_percentages": group_allocation.percentages,

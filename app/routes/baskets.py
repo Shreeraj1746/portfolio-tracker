@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db import get_db
 from app.models import Asset, AssetType, Basket, BasketAsset
 from app.services.portfolio import (
+    DEFAULT_CHART_START_DATE,
     build_basket_member_composition,
     compute_basket_series,
     compute_market_position,
@@ -170,7 +171,7 @@ def basket_detail(
         return RedirectResponse(url="/baskets", status_code=303)
 
     today = date.today()
-    default_start = today - timedelta(days=120)
+    default_start = min(DEFAULT_CHART_START_DATE, today)
 
     try:
         start_date = date.fromisoformat(start) if start else default_start

@@ -2,6 +2,48 @@
 
 Single-user portfolio tracker with authentication, transaction-based accounting, live quote refresh, and dashboard charts.
 
+## Quick Start (Linux)
+
+```bash
+git clone https://github.com/Shreeraj1746/portfolio-tracker.git
+cd portfolio-tracker
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+portfolio-tracker create-user --username admin
+portfolio-tracker run --reload
+```
+
+Open `http://127.0.0.1:8000/login`.
+
+## Quick Start (Windows PowerShell)
+
+```powershell
+git clone https://github.com/Shreeraj1746/portfolio-tracker.git
+cd portfolio-tracker
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e .
+portfolio-tracker create-user --username admin
+portfolio-tracker run
+```
+
+Open `http://127.0.0.1:8000/login`.
+
+If script execution is blocked in PowerShell:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+## Common Issues
+- Python version: requires Python `3.11+`.
+- Port already in use: run `portfolio-tracker run --port 8001` and open `http://127.0.0.1:8001/login`.
+- Quote refresh issues: live quotes use `yfinance` and require internet access; stale cached quotes are used when available.
+
 ## Features
 - USD-only portfolio tracking.
 - Username/password login with session auth.
@@ -11,6 +53,7 @@ Single-user portfolio tracker with authentication, transaction-based accounting,
 - Transaction types: `BUY`, `SELL`, `MANUAL_VALUE_UPDATE`.
 - Deterministic position recomputation from transaction history using weighted-average cost basis.
 - Dashboard with canonical totals, per-group subtotals, and allocation charts.
+- Dashboard and asset detail summaries for both unrealized and realized PnL.
 - Baskets as derived overlays on top of canonical assets.
 - Charts:
   - portfolio value over time
@@ -23,36 +66,6 @@ Single-user portfolio tracker with authentication, transaction-based accounting,
 - Python 3.11+
 - Internet access for live quote refreshes (`yfinance`)
 
-## Quick Start
-1. Create a virtual environment and install dependencies.
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-2. Optionally set environment variables.
-```bash
-export SECRET_KEY="replace-with-random-secret"
-export DATABASE_URL="sqlite:///./portfolio.db"
-export QUOTE_TTL_SECONDS="60"
-export SESSION_HTTPS_ONLY="false"
-```
-
-3. Create the initial user (prompts for password; minimum 8 characters).
-```bash
-python3 manage.py create-user --username admin
-```
-
-4. Run the app.
-```bash
-uvicorn app.main:app --reload
-```
-
-5. Open `http://127.0.0.1:8000/login`.
-
-Tables are created automatically by startup/management flow if they do not already exist.
-
 ## Configuration
 - `APP_NAME` (default: `Portfolio Tracker`)
 - `SECRET_KEY` (default: `change-me-in-production`)
@@ -62,6 +75,8 @@ Tables are created automatically by startup/management flow if they do not alrea
 - `SESSION_HTTPS_ONLY` (default: `false`)
 - `SQLITE_BUSY_TIMEOUT_MS` (default: `30000`)
 - `SQLITE_JOURNAL_MODE` (default: `WAL`)
+
+Tables are created automatically by startup/management flow if they do not already exist.
 
 ## Quote Behavior
 - Default provider is `yfinance`.
@@ -76,10 +91,26 @@ Tables are created automatically by startup/management flow if they do not alrea
 - Basket rows are excluded from canonical portfolio totals and canonical group allocation.
 - `basket_assets.weight` is retained only for backward compatibility and is not used for valuation.
 
+## CLI
+Primary CLI (installed via `pip install -e .`):
+
+```bash
+portfolio-tracker run --reload
+portfolio-tracker create-user --username admin
+portfolio-tracker purge-archived-assets --older-than-days 30
+```
+
+Backward-compatible management script:
+
+```bash
+python3 manage.py create-user --username admin
+python3 manage.py purge-archived-assets --older-than-days 30
+```
+
 ## Running Tests
 ```bash
-pytest -q
-pytest --cov=. --cov-report=term-missing
+python -m pytest -q
+python -m pytest --cov=. --cov-report=term-missing
 ```
 
 Test suite covers:
@@ -87,15 +118,7 @@ Test suite covers:
 - deterministic recomputation and allocation math
 - basket CRUD and basket overlay behavior
 - chart/series regressions around portfolio, asset, and basket views
-
-## Maintenance
-Permanently remove archived assets (and dependent rows) from the database:
-
-```bash
-python3 manage.py purge-archived-assets
-# optional: only purge archived assets created at least 30 days ago
-python3 manage.py purge-archived-assets --older-than-days 30
-```
+- CLI entrypoint and package path resolution
 
 ## Project Layout
 ```text
@@ -104,9 +127,11 @@ app/
   services/       # Pricing and portfolio/accounting logic
   templates/      # Jinja2 templates
   static/         # JS/CSS
+  cli.py          # installable CLI entrypoint (portfolio-tracker)
+  management.py   # shared management business logic
   config.py
   db.py
   models.py
-manage.py         # CLI management commands (create-user)
+manage.py         # compatibility management CLI wrapper
 tests/
 ```

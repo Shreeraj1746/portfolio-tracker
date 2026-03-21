@@ -68,8 +68,9 @@ def create_app(
         max_age=60 * 60 * 24 * 7,
     )
 
-    static_dir = Path("app/static")
-    templates = Jinja2Templates(directory="app/templates")
+    package_dir = Path(__file__).resolve().parent
+    static_dir = package_dir / "static"
+    templates = Jinja2Templates(directory=str(package_dir / "templates"))
     templates.env.filters["currency"] = _currency
     templates.env.filters["number"] = _number
     templates.env.filters["pct"] = _pct
