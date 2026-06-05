@@ -2,6 +2,18 @@
 
 Single-user portfolio tracker with authentication, transaction-based accounting, live quote refresh, and dashboard charts.
 
+## Run
+
+From the project root, install the CLI into your active virtual environment, then start the app:
+
+```bash
+cd portfolio-tracker
+python -m pip install -e .
+portfolio-tracker run --reload
+```
+
+Open `http://127.0.0.1:8000/login`.
+
 ## Quick Start (Linux)
 
 ```bash
